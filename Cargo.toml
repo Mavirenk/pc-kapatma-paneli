@@ -1,0 +1,8 @@
+[package]
+name = "ilk_gui_projem"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eframe = { version = "0.24", features = ["default"] }
+winapi = { version = "0.3", features = ["winuser", "windef", "winbase"] }
