@@ -19,12 +19,14 @@ fn main() -> eframe::Result<()> {
     )
 }
 
-// Uygulamanın hafızasında tuttuğu bilgiler (State)
+const MIN_DAKIKA: u32 = 1;
+const MAX_DAKIKA: u32 = 1440; // 24 saat
+
 struct KapatmaUygulamasi {
-    dakika: String,            // Kullanıcının yazdığı metin
-    durum_mesaji: String,      // Alttaki bilgilendirme yazısı
-    bitis_zamani: Option<Instant>, // Kapanışın gerçekleşeceği tam an (Kurulmadıysa None olur)
-    kalan_saniye: u32,         // Canlı olarak azalacak olan saniye değeri
+    dakika: String,
+    durum_mesaji: String,
+    bitis_zamani: Option<Instant>,
+    kalan_saniye: u32,
 }
 
 impl Default for KapatmaUygulamasi {
@@ -93,28 +95,52 @@ impl eframe::App for KapatmaUygulamasi {
                     ui.add_space(55.0); // Butonları ortalamak için boşluk
                     
                     if ui.button("⏱ Zamanla").clicked() {
-                        if let Ok(dak) = self.dakika.parse::<u32>() {
-                            let saniye = dak * 60;
-                            
-                            // Windows'a kapatma emrini gönderiyoruz
-                            Command::new("shutdown")
-                                .args(["-s", "-t", &saniye.to_string()])
-                                .spawn()
-                                .expect("Shutdown hatası");
-                            
-                            // Yazılım tarafında bitiş anını hesapla: (Şu an + girilen süre)
-                            self.bitis_zamani = Some(Instant::now() + Duration::from_secs(saniye as u64));
-                            self.durum_mesaji = format!("PC {} dk içinde kapanacak.", dak);
+                        match self.dakika.trim().parse::<u32>() {
+                            Ok(dak) if (MIN_DAKIKA..=MAX_DAKIKA).contains(&dak) => {
+                                let saniye = dak.saturating_mul(60);
+
+                                match Command::new("shutdown")
+                                    .args(["-s", "-t", &saniye.to_string()])
+                                    .spawn()
+                                {
+                                    Ok(_) => {
+                                        self.bitis_zamani = Some(
+                                            Instant::now() + Duration::from_secs(u64::from(saniye)),
+                                        );
+                                        self.durum_mesaji =
+                                            format!("PC {} dk içinde kapanacak.", dak);
+                                    }
+                                    Err(e) => {
+                                        self.durum_mesaji =
+                                            format!("Kapatma komutu başarısız: {}", e);
+                                    }
+                                }
+                            }
+                            Ok(_) => {
+                                self.durum_mesaji = format!(
+                                    "Lütfen {}-{} arası bir değer girin.",
+                                    MIN_DAKIKA, MAX_DAKIKA
+                                );
+                            }
+                            Err(_) => {
+                                self.durum_mesaji =
+                                    "Geçersiz sayı. Lütfen rakam girin.".to_owned();
+                            }
                         }
                     }
 
                     if ui.button("❌ İptal Et").clicked() {
-                        // Windows'a "kapatmayı iptal et" (-a) emri gönderir
-                        Command::new("shutdown").arg("-a").spawn().ok();
-                        
-                        // Yazılımdaki geri sayım değişkenlerini sıfırla
-                        self.bitis_zamani = None;
-                        self.durum_mesaji = "İşlem iptal edildi.".to_owned();
+                        match Command::new("shutdown").arg("-a").spawn() {
+                            Ok(_) => {
+                                self.bitis_zamani = None;
+                                self.durum_mesaji = "İşlem iptal edildi.".to_owned();
+                            }
+                            Err(e) => {
+                                self.bitis_zamani = None;
+                                self.durum_mesaji =
+                                    format!("İptal komutu başarısız: {}", e);
+                            }
+                        }
                     }
                 });
 
