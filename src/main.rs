@@ -93,28 +93,42 @@ impl eframe::App for KapatmaUygulamasi {
                     ui.add_space(55.0); // Butonları ortalamak için boşluk
                     
                     if ui.button("⏱ Zamanla").clicked() {
-                        if let Ok(dak) = self.dakika.parse::<u32>() {
-                            let saniye = dak * 60;
-                            
-                            // Windows'a kapatma emrini gönderiyoruz
-                            Command::new("shutdown")
-                                .args(["-s", "-t", &saniye.to_string()])
-                                .spawn()
-                                .expect("Shutdown hatası");
-                            
-                            // Yazılım tarafında bitiş anını hesapla: (Şu an + girilen süre)
-                            self.bitis_zamani = Some(Instant::now() + Duration::from_secs(saniye as u64));
-                            self.durum_mesaji = format!("PC {} dk içinde kapanacak.", dak);
+                        match self.dakika.parse::<u32>() {
+                            Ok(0) => {
+                                self.durum_mesaji = "Lütfen 0'dan büyük bir değer girin.".to_owned();
+                            }
+                            Ok(dak) => {
+                                let saniye = dak * 60;
+                                match Command::new("shutdown")
+                                    .args(["-s", "-t", &saniye.to_string()])
+                                    .spawn()
+                                {
+                                    Ok(_) => {
+                                        self.bitis_zamani = Some(Instant::now() + Duration::from_secs(saniye as u64));
+                                        self.durum_mesaji = format!("PC {} dk içinde kapanacak.", dak);
+                                    }
+                                    Err(e) => {
+                                        self.durum_mesaji = format!("Kapatma komutu başarısız: {}", e);
+                                    }
+                                }
+                            }
+                            Err(_) => {
+                                self.durum_mesaji = "Geçersiz değer! Lütfen bir sayı girin.".to_owned();
+                            }
                         }
                     }
 
                     if ui.button("❌ İptal Et").clicked() {
-                        // Windows'a "kapatmayı iptal et" (-a) emri gönderir
-                        Command::new("shutdown").arg("-a").spawn().ok();
-                        
-                        // Yazılımdaki geri sayım değişkenlerini sıfırla
-                        self.bitis_zamani = None;
-                        self.durum_mesaji = "İşlem iptal edildi.".to_owned();
+                        match Command::new("shutdown").arg("-a").spawn() {
+                            Ok(_) => {
+                                self.bitis_zamani = None;
+                                self.durum_mesaji = "İşlem iptal edildi.".to_owned();
+                            }
+                            Err(e) => {
+                                self.bitis_zamani = None;
+                                self.durum_mesaji = format!("İptal komutu başarısız: {}", e);
+                            }
+                        }
                     }
                 });
 
