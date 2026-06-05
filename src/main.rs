@@ -1,17 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use eframe::egui; // Arayüz kütüphanesi
-use std::process::Command; // Windows sistem komutlarını (shutdown) tetiklemek için
-use std::time::{Instant, Duration}; // Zamanı ölçmek (Instant) ve süreleri (Duration) belirtmek için
+mod commands;
+mod time_utils;
+
+use eframe::egui;
+use std::time::{Duration, Instant};
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([320.0, 300.0]) // Sayaca yer açmak için pencereyi biraz büyüttük
+            .with_inner_size([320.0, 300.0])
             .with_resizable(false),
         ..Default::default()
     };
-    
+
     eframe::run_native(
         "Kapatma Kontrol Paneli",
         options,
@@ -19,12 +21,12 @@ fn main() -> eframe::Result<()> {
     )
 }
 
-// Uygulamanın hafızasında tuttuğu bilgiler (State)
+/// Uygulamanın hafızasında tuttuğu bilgiler (State)
 struct KapatmaUygulamasi {
-    dakika: String,            // Kullanıcının yazdığı metin
-    durum_mesaji: String,      // Alttaki bilgilendirme yazısı
-    bitis_zamani: Option<Instant>, // Kapanışın gerçekleşeceği tam an (Kurulmadıysa None olur)
-    kalan_saniye: u32,         // Canlı olarak azalacak olan saniye değeri
+    dakika: String,
+    durum_mesaji: String,
+    bitis_zamani: Option<Instant>,
+    kalan_saniye: u32,
 }
 
 impl Default for KapatmaUygulamasi {
@@ -32,32 +34,50 @@ impl Default for KapatmaUygulamasi {
         Self {
             dakika: "30".to_owned(),
             durum_mesaji: "Sistem Hazır".to_owned(),
-            bitis_zamani: None, // Başlangıçta zamanlayıcı boş
+            bitis_zamani: None,
             kalan_saniye: 0,
         }
     }
 }
 
+impl KapatmaUygulamasi {
+    /// Zamanlayıcıyı sıfırlar ve durum mesajını günceller.
+    fn reset_timer(&mut self, mesaj: &str) {
+        self.bitis_zamani = None;
+        self.durum_mesaji = mesaj.to_owned();
+    }
+
+    /// Zamanlayıcıyı başlatır ve shutdown komutunu tetikler.
+    fn start_timer(&mut self, dakika: u32) {
+        let saniye = time_utils::minutes_to_seconds(dakika);
+
+        if let Err(e) = commands::schedule_shutdown(saniye) {
+            self.durum_mesaji = format!("Shutdown hatası: {}", e);
+            return;
+        }
+
+        self.bitis_zamani = Some(Instant::now() + time_utils::seconds_to_duration(saniye));
+        self.durum_mesaji = format!("PC {} dk içinde kapanacak.", dakika);
+    }
+
+    /// Zamanlanmış kapatmayı iptal eder ve zamanlayıcıyı sıfırlar.
+    fn cancel_timer(&mut self) {
+        let _ = commands::cancel_shutdown();
+        self.reset_timer("İşlem iptal edildi.");
+    }
+}
+
 impl eframe::App for KapatmaUygulamasi {
-    // update fonksiyonu saniyede birçok kez çalışır, ekranı sürekli tazelememizi sağlar
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        
         // --- GERİ SAYIM HESAPLAMA ---
-        // Eğer bitis_zamani'na bir değer atanmışsa (Zamanla'ya basılmışsa) burası çalışır
         if let Some(bitis) = self.bitis_zamani {
-            let simdi = Instant::now(); // Şu anki zamanı al
-            
+            let simdi = Instant::now();
+
             if simdi < bitis {
-                // Hedef zamana henüz gelinmediyse, aradaki farkı saniye olarak bul
                 self.kalan_saniye = (bitis - simdi).as_secs() as u32;
-                
-                // ÖNEMLİ: egui'ye "durma, ekranı 500ms sonra tekrar çiz" diyoruz.
-                // Bu satır olmazsa sayaç ekranda akmaz, sadece butona basınca güncellenir.
                 ctx.request_repaint_after(Duration::from_millis(500));
             } else {
-                // Süre bittiğinde zamanlayıcıyı kapat
-                self.bitis_zamani = None;
-                self.durum_mesaji = "Süre doldu, kapatılıyor!".to_owned();
+                self.reset_timer("Süre doldu, kapatılıyor!");
             }
         }
 
@@ -66,55 +86,36 @@ impl eframe::App for KapatmaUygulamasi {
                 ui.add_space(10.0);
                 ui.heading("🚀 Kapatma Paneli");
                 ui.add_space(15.0);
-                
+
                 ui.label("Kaç dakika sonra kapansın?");
                 ui.text_edit_singleline(&mut self.dakika);
 
                 ui.add_space(15.0);
 
                 // --- CANLI SAYAÇ GÖRÜNÜMÜ ---
-                // bitis_zamani doluysa, yani geri sayım varsa bu görsel bloğu çiz
                 if self.bitis_zamani.is_some() {
-                    let dk = self.kalan_saniye / 60;
-                    let sn = self.kalan_saniye % 60;
-                    
-                    // RichText kullanarak yazıyı kırmızı, kalın ve büyük yapıyoruz
+                    let formatted = time_utils::format_remaining(self.kalan_saniye);
                     ui.label(
-                        egui::RichText::new(format!("KALAN SÜRE: {:02}:{:02}", dk, sn))
-                            .color(egui::Color32::RED) // Kırmızı renk
-                            .strong()                 // Kalın yazı
-                            .size(22.0)               // Yazı boyutu
+                        egui::RichText::new(format!("KALAN SÜRE: {}", formatted))
+                            .color(egui::Color32::RED)
+                            .strong()
+                            .size(22.0),
                     );
                 }
 
                 ui.add_space(10.0);
 
                 ui.horizontal(|ui| {
-                    ui.add_space(55.0); // Butonları ortalamak için boşluk
-                    
+                    ui.add_space(55.0);
+
                     if ui.button("⏱ Zamanla").clicked() {
                         if let Ok(dak) = self.dakika.parse::<u32>() {
-                            let saniye = dak * 60;
-                            
-                            // Windows'a kapatma emrini gönderiyoruz
-                            Command::new("shutdown")
-                                .args(["-s", "-t", &saniye.to_string()])
-                                .spawn()
-                                .expect("Shutdown hatası");
-                            
-                            // Yazılım tarafında bitiş anını hesapla: (Şu an + girilen süre)
-                            self.bitis_zamani = Some(Instant::now() + Duration::from_secs(saniye as u64));
-                            self.durum_mesaji = format!("PC {} dk içinde kapanacak.", dak);
+                            self.start_timer(dak);
                         }
                     }
 
                     if ui.button("❌ İptal Et").clicked() {
-                        // Windows'a "kapatmayı iptal et" (-a) emri gönderir
-                        Command::new("shutdown").arg("-a").spawn().ok();
-                        
-                        // Yazılımdaki geri sayım değişkenlerini sıfırla
-                        self.bitis_zamani = None;
-                        self.durum_mesaji = "İşlem iptal edildi.".to_owned();
+                        self.cancel_timer();
                     }
                 });
 
